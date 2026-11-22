@@ -162,11 +162,11 @@ def test_non_zero_gradient():
     assert w_g.sum().abs() > 0 and w_n.sum().abs() > 0 and w_e_up.sum().abs() > 0 and w_e_down.sum().abs() > 0
 
 def test_synthetic_overfitting():
-    B = 1000
+    B = 10000
     S = 5
     D_in = 2
     D_out = 2
-    H = 256
+    H = 50
     num_epochs = 300
 
     N = 1

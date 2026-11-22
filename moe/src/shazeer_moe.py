@@ -3,6 +3,11 @@ import torch.nn as nn
 import wandb
 import math
 
+def to_cuda(obj):
+    """Recursively or directly moves tensors or models to the active device."""
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return obj.to(device)
+
 class NoisyTopKGating(nn.Module):
     def __init__(self, D_in, N, K, noise_penalty=1):
         super(NoisyTopKGating, self).__init__()
@@ -83,16 +88,18 @@ class NoisyTopKGating(nn.Module):
         return G, aux_loss, KI     
 
 class ShazeerMOE(nn.Module):
-    def __init__(self, D_in, D_out, N, K, H, noise_penalty=1):
+    def __init__(self, D_in, D_out, N, K, H, noise_penalty=1, aux_on=True):
         super(ShazeerMOE, self).__init__()
         self.D_in = D_in
         self.D_out = D_out
         self.N = N 
         self.K = K
         self.H = H
+        self.aux_on = aux_on
         
         self.experts_up = nn.Parameter(torch.randn((N, D_in, H))/ math.sqrt(D_in), requires_grad=True)
         self.experts_down = nn.Parameter(torch.randn((N, H, D_out))/ math.sqrt(D_in), requires_grad=True)
+        self.ln = nn.LayerNorm(H)
 
 
         self.noisy_gating = NoisyTopKGating(D_in, N, K, noise_penalty)
@@ -119,7 +126,7 @@ class ShazeerMOE(nn.Module):
 
         assert XK.shape == (M, K, D_in)
 
-        HEK_UP = nn.GELU()(torch.einsum("mkd,mkdh->mkh", XK, EK_UP))
+        HEK_UP = nn.GELU()(self.ln((torch.einsum("mkd,mkdh->mkh", XK, EK_UP))))
         assert HEK_UP.shape == (M, K, H)
 
         HEK_UP = nn.Dropout1d(p=0.05)(HEK_UP.permute(0, 2, 1)).permute(0, 2, 1)
@@ -140,5 +147,7 @@ class ShazeerMOE(nn.Module):
                         "throughput/expert_load_cv": cv,  # Closer to 0 = perfect hardware throughput
             })
         
+        if self.aux_on:
+            return Y, aux_loss
 
-        return Y, aux_loss
+        return Y
