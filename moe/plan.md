@@ -87,3 +87,4 @@ To test if the model learns, avoids router collapse, and spreads auxiliary loss 
 - Evaluate optimized MOE against baseline for throughput and memory efficiency.
   - [To do]
 - Implemented Back to basics benchmarking  https://forge.coreweave.com/wandb/ajayrfhp1710-microsoft/batch_processor_benchmark?nw=nwuserajayrfhp1710
+- Run more functional tests on shazeerMOE by comparing with Simple DNN on simple datasets https://forge.coreweave.com/wandb/ajayrfhp1710-microsoft/simple_dataset/

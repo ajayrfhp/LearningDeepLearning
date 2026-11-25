@@ -98,7 +98,7 @@ class ShazeerMOE(nn.Module):
         self.aux_on = aux_on
         
         self.experts_up = nn.Parameter(torch.randn((N, D_in, H))/ math.sqrt(D_in), requires_grad=True)
-        self.experts_down = nn.Parameter(torch.randn((N, H, D_out))/ math.sqrt(D_in), requires_grad=True)
+        self.experts_down = nn.Parameter(torch.randn((N, H, D_out))/ math.sqrt(H), requires_grad=True)
         self.ln = nn.LayerNorm(H)
 
 

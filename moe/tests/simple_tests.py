@@ -24,7 +24,11 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
     optim = torch.optim.Adam(model.parameters(), lr=1e-3)
 
     losses = []
-    
+
+    model_summary = summary(model)
+    wandb.log({"params" : model_summary.trainable_params})
+
+    optim_step = 0
     for i in range(num_epochs):
         model.train()
         for (X, target_tensor) in train_dataloader:
@@ -42,6 +46,7 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
             loss.backward()
             optim.step()
             losses.append(loss.item())
+            optim_step += 1
 
         model.eval()
         correct = 0 
@@ -87,40 +92,37 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
 
         if total > 0:
             acc = correct / total 
-        wandb.log({f"epoch" : i, f"acc" : acc, f"train_loss" : sum(losses) / len(losses), "test_loss" : sum(test_losses) / len(test_losses)})
+        wandb.log({f"epoch" : i, f"acc" : acc, f"train_loss" : sum(losses) / len(losses), "test_loss" : sum(test_losses) / len(test_losses), "optim_step" : optim_step})
 
-def fit_simple_model_to_simple_dataset():
-    M = 1000
-    D = 2
-    batch_size = 100
+def fit_simple_model_to_simple_dataset(train_dataloader, test_dataloader):
     H = 128
-
-    train_dataloader, test_dataloader = simple_dataset.generate_dataset(M, D, batch_size, test_size=0.2, scale=1)
     simple_DNN = SimpleDNN(D, H, D)
     _ = simple_DNN.forward((torch.ones(2, 2)))
     criterion = torch.nn.MSELoss()
 
     wandb.init(project=f"simple_dataset", name="simple_simple_dataset", reinit=True)
     wandb.watch(simple_DNN, log="all", log_freq=100)
-    fit_batch(simple_DNN, train_dataloader, test_dataloader, criterion, D, num_epochs=50)
+    fit_batch(simple_DNN, train_dataloader, test_dataloader, criterion, D, num_epochs=25)
+    wandb.finish()
 
-def fit_shazeer_model_to_simple_dataset():
-    M = 10000
-    D = 2
-    batch_size = 100
-    H = 128
+def fit_shazeer_model_to_simple_dataset(train_dataloader, test_dataloader):
+    H = 5000
     N = 1
     K = 1
-
-    train_dataloader, test_dataloader = simple_dataset.generate_dataset(M, D, batch_size, test_size=0.2, scale=1)
     shazeer_moe = ShazeerMOE(D, D, N, K, H, aux_on=False)
     _ = shazeer_moe.forward((torch.ones(2, 2)))
     criterion = torch.nn.MSELoss()
     wandb.init(project=f"simple_dataset", name="shazeer_simple_dataset", reinit=True)
     wandb.watch(shazeer_moe, log="all", log_freq=100)
-    fit_batch(shazeer_moe, train_dataloader, test_dataloader, criterion, D, num_epochs=100)
+    fit_batch(shazeer_moe, train_dataloader, test_dataloader, criterion, D, num_epochs=25)
+    wandb.finish()
 
 
 if __name__ == "__main__":
-    fit_simple_model_to_simple_dataset()
-    fit_shazeer_model_to_simple_dataset()
+    M = 1000
+    D = 2
+    batch_size = 100
+    train_dataloader, test_dataloader = simple_dataset.generate_dataset(M, D, batch_size, test_size=0.2, scale=1)
+    fit_simple_model_to_simple_dataset(train_dataloader, test_dataloader)
+    train_dataloader, test_dataloader = simple_dataset.generate_dataset(M, D, batch_size, test_size=0.2, scale=1)
+    fit_shazeer_model_to_simple_dataset(train_dataloader, test_dataloader)
