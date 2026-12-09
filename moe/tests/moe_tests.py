@@ -37,7 +37,7 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
             target_tensor = to_cuda(target_tensor)
 
             optim.zero_grad()
-            aux_loss, cv = 0, 0
+            aux_loss, cv = to_cuda(torch.tensor(0.0)), 0
             if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2):
                 pred, aux_loss, cv = model.forward(X)
             else:
@@ -214,7 +214,6 @@ def test_synthetic_overfitting():
         "K" : K,
         "num_epochs" : num_epochs
     }
-    test_size = 0.8
     batch_size = 100
 
     train_dataloader, test_dataloader = simple_dataset.generate_dataset(M, D_in, batch_size, test_size=0.2, scale=1)
@@ -320,5 +319,5 @@ def test_moe_decode():
 
 if __name__ == "__main__":
     # test_non_zero_gradient()
-    # test_synthetic_overfitting()
-    test_gmm_fit()
+    test_synthetic_overfitting()
+    # test_gmm_fit()
