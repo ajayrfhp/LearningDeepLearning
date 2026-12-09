@@ -88,14 +88,13 @@ class NoisyTopKGating(nn.Module):
         return G, aux_loss, KI     
 
 class ShazeerMOE(nn.Module):
-    def __init__(self, D_in, D_out, N, K, H, noise_penalty=1, aux_on=True):
+    def __init__(self, D_in, D_out, N, K, H, noise_penalty=1):
         super(ShazeerMOE, self).__init__()
         self.D_in = D_in
         self.D_out = D_out
         self.N = N 
         self.K = K
         self.H = H
-        self.aux_on = aux_on
         
         self.experts_up = nn.Parameter(torch.randn((N, D_in, H))/ math.sqrt(D_in), requires_grad=True)
         self.experts_down = nn.Parameter(torch.randn((N, H, D_out))/ math.sqrt(H), requires_grad=True)
@@ -137,17 +136,11 @@ class ShazeerMOE(nn.Module):
         Y = torch.einsum("mko,mk->mo", HEK_DOWN, G)
 
         expert_counts = torch.bincount(KI.reshape(-1), minlength=self.N).float()
-        if wandb.run:
-            wandb.log({f"expert_counts/expertcount_{i}": val for i, val in enumerate(expert_counts)})
         mean_load = expert_counts.mean()
         std_load = expert_counts.std()
         cv = (std_load / (mean_load + 1e-8)).item()
-        if wandb.run:
-            wandb.log({
-                        "throughput/expert_load_cv": cv,  # Closer to 0 = perfect hardware throughput
-            })
         
-        return Y, aux_loss
+        return Y, aux_loss, cv
 
 class ShazeerMOEV2(nn.Module):
     def __init__(self, D_in, D_out, N, K, H, noise_penalty=1, aux_on=True):
@@ -214,6 +207,6 @@ class ShazeerMOEV2(nn.Module):
 
         assert predictions.shape == (M, D_out)
 
-        return predictions, aux_loss
+        return predictions, aux_loss, 0
             
 

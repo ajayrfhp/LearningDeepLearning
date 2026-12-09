@@ -6,7 +6,7 @@ from matplotlib import pyplot as plt
 from torch.utils.data import TensorDataset, DataLoader
 
 
-def generate_dataset(M, D, N, batch_size, test_size=0.2):
+def generate_dataset(M, D, N, batch_size, train_size=0.2):
 
     means = np.random.rand(N) * 10000
     variances = np.random.rand(N) * 3
@@ -25,7 +25,7 @@ def generate_dataset(M, D, N, batch_size, test_size=0.2):
     np.random.shuffle(indices)
     X, Y = X[indices], Y[indices]
 
-    train_length = int(test_size * X.shape[0])
+    train_length = int(train_size * X.shape[0])
     X_train, X_test, Y_train, Y_test = X[:train_length], X[train_length:], Y[:train_length], Y[train_length:]
 
     X_train, Y_train = torch.from_numpy(X_train), torch.from_numpy(Y_train)

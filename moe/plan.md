@@ -61,23 +61,22 @@ To test if the model learns, avoids router collapse, and spreads auxiliary loss 
 * Execute `loss.backward()`.
 * **Assertion:** Assert `.grad` is non-None and non-zero for $W_{\text{gate}}$, $W_{\text{noise}}$, and active expert parameters.
 
-### Test 2: Synthetic Overfitting / Learning Capability Test (Execution time: ~15 seconds)
-- Test ability of networks to learn Y = X ** 2
 
-### Test 3 : Compare with simple DNN 
+### Test 2 : : Synthetic Overfitting / Compare with simple DNN 
+- Test ability of networks to learn Y = X ** 2
 - Run more functional tests on shazeerMOE and shazeerMOEV2 by comparing with Simple DNN on simple datasets. [Link](https://forge.coreweave.com/wandb/ajayrfhp1710-microsoft/simple_dataset)
 - Verified that shazeer, shazeerv2 are learning atleast as fast as simple DNN on a simple dataset. 
 - I found a few normalization bugs through this which was throwing the loss to a different scale. 
 ![shazeer_correctness_simple_dataset](shazeer_correctness_simple_dataset.png)
 
+### Test 3 Verify MOE can learn GMM: 
+- Need to verify MOE is learning the GMM, need to verify simple DNN is also learning the DNN. 
 
-### Test 4 : GMM test
+### Test 4 : Run with different aux_penalties to show effect of aux_loss
 - Create a dataset from O gaussian mixture models, where O <= k. The network should be able to learn and each expert should ideally pick one cluster to learn from when load balanced
-
-### Test 5 : Validate loss works by comparing throughput for high penalties and low penalties
-- Coefficient of variation in the routing layer is lowest when a soft penalty of 0.1 is compared to not applying at all. This shows stuff is working. With higher penalties, there is more variation in weights, oscillating indicating a sweetspot
-![Shazeer MoE CV](./tests/shazeer_moe_cv.png)
-- https://forge.coreweave.com/wandb/ajayrfhp1710-microsoft/moe_benchmark/runs/dq73g16v/panel/uendiu4p8
+- H_grad does not get gradients without the aux_loss term since it proceeds through the topk gate. 
+![h_grad_aux_loss](h_grad_aux_loss.png)
+![aux_loss_gmm](aux_loss_gmm.png)
 
 
 ### Phase 4 : Benchmarking

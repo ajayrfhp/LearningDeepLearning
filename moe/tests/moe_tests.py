@@ -24,11 +24,12 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
     model = to_cuda(model)
     optim = torch.optim.Adam(model.parameters(), lr=1e-3)
 
-    losses = []
-    aux_losses = []
 
     optim_step = 0
     for i in range(num_epochs):
+        losses = []
+        aux_losses = []
+        cvs = []
         model.train()
         for (X, target_tensor) in train_dataloader:
         
@@ -36,9 +37,9 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
             target_tensor = to_cuda(target_tensor)
 
             optim.zero_grad()
-            aux_loss = 0
+            aux_loss, cv = 0, 0
             if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2):
-                pred, aux_loss = model.forward(X)
+                pred, aux_loss, cv = model.forward(X)
             else:
                 pred = model.forward(X)
 
@@ -72,8 +73,9 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
                     "metrics/expert_up_norm_max_min_diff": np.max(expert_norm) - np.min(expert_norm)
                 })
 
-            aux_losses.append(a * aux_loss)
+            aux_losses.append(a * aux_loss.item())
             losses.append(loss.item())
+            cvs.append(cv)
 
         model.eval()
         correct = 0 
@@ -89,11 +91,11 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
             Y_test = to_cuda(Y_test)
             model = to_cuda(model)
             if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2):
-                preds, _ = model.forward(X_test)
+                preds, _, _ = model.forward(X_test)
             else:
                 preds = model.forward(X_test)
 
-            assert X_test.shape == Y_test.shape, f"shape of Y_test is {Y_test.shape} but X_test is of {X_test.shape}"
+            assert X_test.shape[0] == Y_test.shape[0], f"shape of Y_test is {Y_test.shape} but X_test is of {X_test.shape}"
         
             assert preds.shape == (X_test.shape[0], D_out), f"shape of preds {preds.shape}, is not {X_test.shape[0]} * {D_out}"
 
@@ -126,7 +128,14 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
 
         if total > 0:
             acc = correct / total 
-        wandb.log({f"epoch" : i, f"acc" : acc, f"train_loss" : sum(losses) / len(losses), "test_loss" : sum(test_losses) / len(test_losses), "optim_step" : optim_step})
+        wandb.log({
+            f"epoch" : i, 
+            f"acc" : acc, 
+            f"train_loss" : sum(losses) / len(losses), 
+            "test_loss" : sum(test_losses) / len(test_losses), 
+            "optim_step" : optim_step, 
+            "aux_loss" :  sum(aux_losses) / len(aux_losses),
+            "throughput/cv" : sum(cvs) / len(cvs)})
 
 
 
@@ -223,39 +232,17 @@ def test_synthetic_overfitting():
         wandb.finish()
         # assert torch.allclose(pred[0], expected_gt, atol=0.1), f"{pred} is not f{expected_gt} for {new_inpt}"
 
-def test_router_collapse():
-    X = torch.randn((B, S, D))
-    Y = (X.clone().detach())  * 3 
-    # Y = Y.unsqueeze(-1).expand(-1, -1, D)
-    assert Y.shape == (B, S, D)
-    Y = Y.reshape((M, D))
-
-    assert Y.shape == (M, D)
-
-
-
-    for aux_loss_penalty in [0, 1, 100, 10000]:
-        moe_router_collapse = ShazeerMOE(D=D, N=N, K=K)
-
-        moe_router_collapse.noisy_gating.W_G.data[:,0] = 10 # assign large weight to expert 0
-
-        fit(moe_router_collapse, X, Y, num_epochs=10000, a=aux_loss_penalty) 
-
-        router_sums = moe_router_collapse.noisy_gating.W_G.sum(dim=0)
-
-        print(f"{aux_loss_penalty} router sum {router_sums}")
-
 
 def test_gmm_fit():
-    B = 10000
+    B = 5000
     S = 5
     D_in = 2
-    D_out = 4
-    H = 100
+    D_out = 2
+    H = 500
     num_epochs = 50
 
-    N = 4
-    K = 3
+    N = 2
+    K = 1
     M = B * S
     config = {
         "B" : B,
@@ -264,17 +251,19 @@ def test_gmm_fit():
         "K" : K,
         "num_epochs" : num_epochs
     }
+    train_size = 0.8
+    batch_size = 100
 
     models = [
         #(None, SimpleDNN(D=D_in,N=N, H=100)),
-        (0, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H, noise_penalty=0))),
-        (0.01, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H, noise_penalty=0.01))),
-        (0.02, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H, noise_penalty=0.02))),
-        #(0.1, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H)))
+        (0, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H))),
+        (0.1, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H))),
+        (10, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H))),
+        (100, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H)))
     ]
 
-    for a, model in models:
-        train_dataloader, test_dataloader = gmm_dataset.generate_dataset(M, D_in, N, batch_size=1000)
+    train_dataloader, test_dataloader = gmm_dataset.generate_dataset(M, D_in, N, batch_size=batch_size, train_size=train_size)
+    for a, model in models:    
         criterion = torch.nn.CrossEntropyLoss()
         model_name = f"{model.__class__.__name__}_{a}"
         wandb.init(project=f"moe_benchmark", name=model_name, config=config, reinit=True)
@@ -331,6 +320,5 @@ def test_moe_decode():
 
 if __name__ == "__main__":
     # test_non_zero_gradient()
-    test_synthetic_overfitting()
-    # test_router_collapse()
-    # test_gmm_fit()
+    # test_synthetic_overfitting()
+    test_gmm_fit()
