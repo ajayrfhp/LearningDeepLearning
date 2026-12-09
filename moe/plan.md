@@ -47,6 +47,9 @@ $$G(x) = \text{Softmax}(\text{KeepTopK}(H(x), k))$$
 3. Combine outputs: $y = \sum_{i \in \text{TopK}} G(x)_i \cdot \text{Expert}_i(x)$.
 4. Return output tensor `(B, S, D)` and scalar `total_aux_loss`.
 
+### Step 4 : Implement optimzied shazeerMOE
+- Implemented optimized MOE
+
 ---
 
 ## Phase 3: Fast & Cheap Verification Strategy ($0 Spent, <2 Minutes on CPU/Single GPU)
@@ -59,14 +62,19 @@ To test if the model learns, avoids router collapse, and spreads auxiliary loss 
 * **Assertion:** Assert `.grad` is non-None and non-zero for $W_{\text{gate}}$, $W_{\text{noise}}$, and active expert parameters.
 
 ### Test 2: Synthetic Overfitting / Learning Capability Test (Execution time: ~15 seconds)
-* Create a toy classification dataset (64 synthetic samples, 4 classes, random clusters).
-* Train a single-layer `ShazeerMoE` for 50 steps using AdamW ($lr=1e-3$).
-* **Assertion:** Assert training loss drops below $0.05$, proving the sparse routing pipeline can optimize weights.
+- Test ability of networks to learn Y = X ** 2
 
-### Test 3 : GMM test
+### Test 3 : Compare with simple DNN 
+- Run more functional tests on shazeerMOE and shazeerMOEV2 by comparing with Simple DNN on simple datasets. [Link](https://forge.coreweave.com/wandb/ajayrfhp1710-microsoft/simple_dataset)
+- Verified that shazeer, shazeerv2 are learning atleast as fast as simple DNN on a simple dataset. 
+- I found a few normalization bugs through this which was throwing the loss to a different scale. 
+![shazeer_correctness_simple_dataset](shazeer_correctness_simple_dataset.png)
+
+
+### Test 4 : GMM test
 - Create a dataset from O gaussian mixture models, where O <= k. The network should be able to learn and each expert should ideally pick one cluster to learn from when load balanced
 
-### Test 4 : Validate loss works by comparing throughput for high penalties and low penalties
+### Test 5 : Validate loss works by comparing throughput for high penalties and low penalties
 - Coefficient of variation in the routing layer is lowest when a soft penalty of 0.1 is compared to not applying at all. This shows stuff is working. With higher penalties, there is more variation in weights, oscillating indicating a sweetspot
 ![Shazeer MoE CV](./tests/shazeer_moe_cv.png)
 - https://forge.coreweave.com/wandb/ajayrfhp1710-microsoft/moe_benchmark/runs/dq73g16v/panel/uendiu4p8
@@ -74,19 +82,9 @@ To test if the model learns, avoids router collapse, and spreads auxiliary loss 
 
 ### Phase 4 : Benchmarking
 - Measure throughput in terms of tokens per second for higher batch sizes. 
-- For prefill phase
-  - Pass large sequence length, massive M. It will be high arithmetic intensity. We are meausring how fast MOE can ingest and process tokens. 
-  - Set batch size = 1 and increase token size. We should see GPU shifting from memory bound to compute bound.
-- For decode phase 
-  - https://forge.coreweave.com/wandb/ajayrfhp1710-microsoft/moe_decode?nw=nwuserajayrfhp1710
-  - Pass S = 1 and sweep through batch sizes. Memory should be bottleneck
-  ![throughput_decode](throughput_decode.png)
-  ![throughput decode memory](memory_decode.png)
-- Implement optimized MOE
-  - [To do]
+- [Implemented Back to basics benchmarking ](https://forge.coreweave.com/wandb/ajayrfhp1710-microsoft/batch_processor_benchmark?nw=nwuserajayrfhp1710)
+  - Compare the performance between a for loop inference and a batched inference. This tests that benchmarking logic is working as expected. 
+  - Throughput of a million parameter model to process 10000 inputs in for loop and 1 single batch is compared below. 
+  ![batch_processor_throughput.png](batch_processor_throughput.png)
 - Evaluate optimized MOE against baseline for throughput and memory efficiency.
-  - [To do]
-- Implemented Back to basics benchmarking  https://forge.coreweave.com/wandb/ajayrfhp1710-microsoft/batch_processor_benchmark?nw=nwuserajayrfhp1710
-- Run more functional tests on shazeerMOE by comparing with Simple DNN on simple datasets https://forge.coreweave.com/wandb/ajayrfhp1710-microsoft/simple_dataset/
-
-![shazeer_correctness_simple_dataset](shazeer_correctness_simple_dataset.png)
+  - ![gpu_metrics_v2_v1.png](gpu_metrics_v2_v1.png.png) https://forge.coreweave.com/wandb/ajayrfhp1710-microsoft/moe_benchmark_test?nw=nwuserajayrfhp1710

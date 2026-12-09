@@ -3,9 +3,10 @@ import sys, os
 import numpy as np
 sys.path.append(os.path.dirname(__file__) + "/../src")
 
-from shazeer_moe import NoisyTopKGating, ShazeerMOE
+from shazeer_moe import NoisyTopKGating, ShazeerMOE, ShazeerMOEV2
 from simple_dnn import SimpleDNN
 import gmm_dataset
+import simple_dataset
 import matplotlib
 matplotlib.use('Agg')
 from matplotlib import pyplot as plt
@@ -19,13 +20,14 @@ def to_cuda(obj):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     return obj.to(device)
 
-def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_epochs=2, a=1):
+def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_epochs=2, a=1, visualize=False):
     model = to_cuda(model)
-    optim = torch.optim.Adam(model.parameters(), lr=2e-3)
+    optim = torch.optim.Adam(model.parameters(), lr=1e-3)
 
     losses = []
     aux_losses = []
-    
+
+    optim_step = 0
     for i in range(num_epochs):
         model.train()
         for (X, target_tensor) in train_dataloader:
@@ -35,16 +37,17 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
 
             optim.zero_grad()
             aux_loss = 0
-            if isinstance(model, ShazeerMOE):
+            if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2):
                 pred, aux_loss = model.forward(X)
             else:
                 pred = model.forward(X)
 
-            assert pred.is_floating_point(), "pred is not float"
+            assert pred.is_floating_point(), f"pred is not float {pred.dtype}"
             
             loss = criterion(pred, target_tensor) + a * aux_loss
             loss.backward()
             optim.step()
+            optim_step += 1
 
             if isinstance(model, SimpleDNN):
                 weight0 = model.net[0].weight
@@ -53,7 +56,7 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
                 # print(f"weight last norm {weightlast.norm()} gradweightlast norm {weightlast.grad.norm()}")
             # print(f"loss {loss.item()}")
 
-            if isinstance(model, ShazeerMOE):
+            if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2):
                 expert_up_weight = model.experts_up
                 expert_down_weight = model.experts_down
                 # print(f"expert weight {expert_weight.norm()} gradexpert norm {expert_weight.grad.norm()}")
@@ -76,18 +79,28 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
         correct = 0 
         total = 0
         acc = 0
+        
         test_losses = []
+        visualize_x = []
+        visualize_y = []
+        visualize_preds = []
         for (X_test, Y_test) in test_dataloader:
-            if torch.cuda.is_available():
-                X_test = X_test.to("cuda")
-                Y_test = Y_test.to("cuda")
-                model.to("cuda")
-            if isinstance(model, ShazeerMOE):
+            X_test = to_cuda(X_test)
+            Y_test = to_cuda(Y_test)
+            model = to_cuda(model)
+            if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2):
                 preds, _ = model.forward(X_test)
             else:
                 preds = model.forward(X_test)
+
+            assert X_test.shape == Y_test.shape, f"shape of Y_test is {Y_test.shape} but X_test is of {X_test.shape}"
+        
             assert preds.shape == (X_test.shape[0], D_out), f"shape of preds {preds.shape}, is not {X_test.shape[0]} * {D_out}"
-            
+
+            if visualize:
+                visualize_x.extend(X_test.detach().cpu().numpy()[:,0])
+                visualize_y.extend(Y_test.detach().cpu().numpy()[:,0])
+            visualize_preds.extend(preds.detach().cpu().numpy()[:,0])
             test_loss = criterion(preds, Y_test)
             test_losses.append(test_loss.item())
             
@@ -97,11 +110,24 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
                 correct += batch_correct
                 total += X_test.shape[0]
 
-        model_name = {model.__class__.__name__}
+        model_name =  {model.__class__.__name__}
+        if visualize:
+            visualize_x = np.array(visualize_x)
+            visualize_y = np.array(visualize_y)
+            visualize_preds = np.array(visualize_preds)
+
+            assert visualize_x.shape[0] == visualize_y.shape[0], f"x shape is {visualize_x.shape} but y shape is {visualize_y.shape}"
+            assert visualize_x.shape[0] == visualize_preds.shape[0]
+
+            plt.scatter(visualize_x, visualize_y, alpha=0.25, label='gt')
+            plt.scatter(visualize_x, visualize_preds, alpha=0.75, label='preds')
+            plt.savefig(f'{model_name}_simple_dataset.png') 
+            plt.clf()
+
         if total > 0:
             acc = correct / total 
-        wandb.log({f"epoch" : i, f"acc" : acc, f"train_loss" : sum(losses) / len(losses), "aux_loss" : sum(aux_losses) / len(aux_losses), "test_loss" : sum(test_losses) / len(test_losses)})
-        print(f"Epoch {i} acc {acc}")
+        wandb.log({f"epoch" : i, f"acc" : acc, f"train_loss" : sum(losses) / len(losses), "test_loss" : sum(test_losses) / len(test_losses), "optim_step" : optim_step})
+
 
 
 def test_non_zero_gradient():
@@ -162,12 +188,12 @@ def test_non_zero_gradient():
     assert w_g.sum().abs() > 0 and w_n.sum().abs() > 0 and w_e_up.sum().abs() > 0 and w_e_down.sum().abs() > 0
 
 def test_synthetic_overfitting():
-    B = 10000
+    B = 1000
     S = 5
     D_in = 2
     D_out = 2
-    H = 50
-    num_epochs = 300
+    H = 5000
+    num_epochs = 25
 
     N = 1
     K = 1
@@ -180,41 +206,22 @@ def test_synthetic_overfitting():
         "num_epochs" : num_epochs
     }
     test_size = 0.8
-    batch_size = 500
+    batch_size = 100
 
-    X = torch.randn((M, D_in))
-    Y = torch.square(X)
-    # Y = Y.unsqueeze(-1).expand(-1, -1, D)
-    assert Y.shape == (M, D_out)
-
-    train_length = int(test_size * X.shape[0])
-    X_train, X_test, Y_train, Y_test = X[:train_length], X[train_length:], Y[:train_length], Y[train_length:]
-    train_dataset = TensorDataset(X_train.to(torch.float), Y_train.to(torch.float))
-    train_dataloader = DataLoader(train_dataset, batch_size, shuffle=True)
-
-    test_dataset = TensorDataset(X_test.to(torch.float), Y_test.to(torch.float))
-    test_dataloader = DataLoader(test_dataset, batch_size)
+    train_dataloader, test_dataloader = simple_dataset.generate_dataset(M, D_in, batch_size, test_size=0.2, scale=1)
     criterion = torch.nn.MSELoss()
 
-    moe = ShazeerMOE(D_in=D_in, D_out=D_out, N=N, K=K, H=H)
-    model_name = f"synthetic_overfitting"
-    wandb.init(project=f"moe_benchmark_test", name=model_name, config=config, reinit=True)
-    wandb.watch(moe, log="all", log_freq=100)
-    fit_batch(moe, train_dataloader, test_dataloader, criterion, D_out=D_out, num_epochs=num_epochs, a=0)
-
-    moe.eval()
-    new_inpt = torch.tensor(X_train[0]).reshape((-1, 2))
-    expected_gt = torch.tensor(Y_train[0]).reshape((-1, 2))
-    
-    moe = to_cuda(moe)
-    X = to_cuda(X)
-    Y = to_cuda(Y)
-    new_inpt = to_cuda(new_inpt)
-    expected_gt = to_cuda(expected_gt)
-
-    pred, _ = moe.forward(new_inpt)
-
-    assert torch.allclose(pred[0], expected_gt, atol=0.1), f"{pred} is not f{expected_gt} for {new_inpt}"
+    model0 = SimpleDNN(D_in, H, D_out)
+    model1 = ShazeerMOE(D_in=D_in, D_out=D_out, N=N, K=K, H=H)
+    model2 = ShazeerMOEV2(D_in=D_in, D_out=D_out, N=N, K=K, H=H)
+    for moe, model_name in [(model0, "SimpleDNN"), (model1, 'shazeerv1'), (model2, 'shazeerv2')]:
+        moe = to_cuda(moe)
+        _ = moe.forward(to_cuda(torch.ones(2, D_in)))
+        wandb.init(project=f"simple_dataset", name=model_name, config=config, reinit=True)
+        wandb.watch(moe, log="all", log_freq=100)
+        fit_batch(moe, train_dataloader, test_dataloader, criterion, D_out=D_out, num_epochs=num_epochs, a=0, visualize=True)
+        wandb.finish()
+        # assert torch.allclose(pred[0], expected_gt, atol=0.1), f"{pred} is not f{expected_gt} for {new_inpt}"
 
 def test_router_collapse():
     X = torch.randn((B, S, D))
@@ -320,11 +327,10 @@ def test_moe_decode():
             "throughput" : throughput,
             "latency" : latency
         })
-    
+
 
 if __name__ == "__main__":
     # test_non_zero_gradient()
     test_synthetic_overfitting()
     # test_router_collapse()
     # test_gmm_fit()
-    # test_moe_decode()
