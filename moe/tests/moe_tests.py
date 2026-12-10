@@ -20,9 +20,9 @@ def to_cuda(obj):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     return obj.to(device)
 
-def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_epochs=2, a=1, visualize=False):
+def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_epochs=2, a=1, visualize=False, learning_rate=1e-3):
     model = to_cuda(model)
-    optim = torch.optim.Adam(model.parameters(), lr=1e-3)
+    optim = torch.optim.Adam(model.parameters(), lr=learning_rate)
 
 
     optim_step = 0
@@ -233,12 +233,12 @@ def test_synthetic_overfitting():
 
 
 def test_gmm_fit():
-    B = 5000
+    B = 10000
     S = 5
     D_in = 2
     D_out = 2
-    H = 500
-    num_epochs = 50
+    H = 1000
+    num_epochs = 100
 
     N = 2
     K = 1
@@ -251,15 +251,16 @@ def test_gmm_fit():
         "num_epochs" : num_epochs
     }
     train_size = 0.8
-    batch_size = 100
+    batch_size = 500
 
     models = [
         #(None, SimpleDNN(D=D_in,N=N, H=100)),
         (0, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H))),
-        (0.1, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H))),
+        # (0.1, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H))),
         (10, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H))),
-        (100, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H)))
+        (1000, (ShazeerMOE(D_in=D_in, D_out=N, N=N, K=K, H=H)))
     ]
+    learning_rate = 1e-3
 
     train_dataloader, test_dataloader = gmm_dataset.generate_dataset(M, D_in, N, batch_size=batch_size, train_size=train_size)
     for a, model in models:    
@@ -268,7 +269,7 @@ def test_gmm_fit():
         wandb.init(project=f"moe_benchmark", name=model_name, config=config, reinit=True)
         print(f"Model summary {model.__class__.__name__} {summary(model, input_size=(1, 2))}")
         wandb.watch(model, log="all", log_freq=100)
-        fit_batch(model, train_dataloader, test_dataloader, criterion, D_out=N, num_epochs=num_epochs, a=a)
+        fit_batch(model, train_dataloader, test_dataloader, criterion, D_out=N, num_epochs=num_epochs, a=a, learning_rate=learning_rate)
 
 def test_moe_decode():
     """
@@ -319,5 +320,5 @@ def test_moe_decode():
 
 if __name__ == "__main__":
     # test_non_zero_gradient()
-    test_synthetic_overfitting()
-    # test_gmm_fit()
+    # test_synthetic_overfitting()
+    test_gmm_fit()

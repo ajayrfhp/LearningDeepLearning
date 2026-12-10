@@ -6,9 +6,9 @@ from matplotlib import pyplot as plt
 from torch.utils.data import TensorDataset, DataLoader
 
 
-def generate_dataset(M, D, N, batch_size, train_size=0.2):
+def generate_dataset(M, D, N, batch_size, train_size=0.8):
 
-    means = np.random.rand(N) * 10000
+    means = np.random.rand(N) * 1000
     variances = np.random.rand(N) * 3
 
 

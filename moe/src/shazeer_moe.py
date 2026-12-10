@@ -98,8 +98,6 @@ class ShazeerMOE(nn.Module):
         
         self.experts_up = nn.Parameter(torch.randn((N, D_in, H))/ math.sqrt(D_in), requires_grad=True)
         self.experts_down = nn.Parameter(torch.randn((N, H, D_out))/ math.sqrt(H), requires_grad=True)
-        self.ln = nn.LayerNorm(H)
-
 
         self.noisy_gating = NoisyTopKGating(D_in, N, K, noise_penalty)
 
@@ -125,10 +123,10 @@ class ShazeerMOE(nn.Module):
 
         assert XK.shape == (M, K, D_in)
 
-        HEK_UP = nn.GELU()(((torch.einsum("mkd,mkdh->mkh", XK, EK_UP))))
+        HEK_UP = (nn.GELU()(((torch.einsum("mkd,mkdh->mkh", XK, EK_UP)))))
         assert HEK_UP.shape == (M, K, H)
 
-        HEK_UP = (HEK_UP.permute(0, 2, 1)).permute(0, 2, 1)
+        HEK_UP = nn.Dropout1d(0.5)(HEK_UP.permute(0, 2, 1)).permute(0, 2, 1)
 
         HEK_DOWN = torch.einsum("mkh,mkho->mko", HEK_UP, EK_DOWN)
         assert HEK_DOWN.shape == (M, K, D_out)
