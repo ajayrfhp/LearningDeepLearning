@@ -138,7 +138,7 @@ class ShazeerMOE(nn.Module):
         std_load = expert_counts.std()
         cv = (std_load / (mean_load + 1e-8)).item()
         
-        return Y, aux_loss, cv
+        return Y, aux_loss, cv, expert_counts
 
 class ShazeerMOEV2(nn.Module):
     def __init__(self, D_in, D_out, N, K, H, noise_penalty=1, aux_on=True):
@@ -205,6 +205,6 @@ class ShazeerMOEV2(nn.Module):
 
         assert predictions.shape == (M, D_out)
 
-        return predictions, aux_loss, 0
+        return predictions, aux_loss, 0, [0] * N
             
 

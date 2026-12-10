@@ -71,13 +71,15 @@ To test if the model learns, avoids router collapse, and spreads auxiliary loss 
 
 ### Test 3 Verify MOE can learn GMM: 
 - Need to verify MOE is learning the GMM, need to verify simple DNN is also learning the DNN. 
+  - It is learning the GMM, needed more samples, epochs, some drop out. Accuracy is approached 1. 
 
 ### Test 4 : Run with different aux_penalties to show effect of aux_loss
-- Create a dataset from O gaussian mixture models, where O <= k. The network should be able to learn and each expert should ideally pick one cluster to learn from when load balanced
+- Create a dataset from gaussian mixture models with 2 means, setting MOE K = 1. The network should be able to learn and each expert should ideally pick one cluster to learn from when load balanced
 - H_grad does not get gradients without the aux_loss term since it proceeds through the topk gate. 
 ![h_grad_aux_loss](h_grad_aux_loss.png)
-![aux_loss_gmm](aux_loss_gmm.png)
-
+- Effect of different aux_penalties on throughput is shown below.
+![aux_penalty_throughput](aux_penalty_throughput.png)
+- Can we show that without aux loss, MOE converges into 1 expert dominating the routing?
 
 ### Phase 4 : Benchmarking
 - Measure throughput in terms of tokens per second for higher batch sizes. 
