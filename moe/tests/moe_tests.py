@@ -30,6 +30,7 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
         losses = []
         aux_losses = []
         cvs = []
+        expert_counts = []
         model.train()
         for (X, target_tensor) in train_dataloader:
         
@@ -37,9 +38,9 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
             target_tensor = to_cuda(target_tensor)
 
             optim.zero_grad()
-            aux_loss, cv = to_cuda(torch.tensor(0.0)), 0
+            aux_loss, cv, expert_count = to_cuda(torch.tensor(0.0)), 0, torch.zeros(model.N)
             if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2):
-                pred, aux_loss, cv = model.forward(X)
+                pred, aux_loss, cv, expert_count = model.forward(X)
             else:
                 pred = model.forward(X)
 
@@ -76,6 +77,7 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
             aux_losses.append(a * aux_loss.item())
             losses.append(loss.item())
             cvs.append(cv)
+            expert_counts.append(expert_count.detach().cpu().numpy())
 
         model.eval()
         correct = 0 
@@ -91,7 +93,7 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
             Y_test = to_cuda(Y_test)
             model = to_cuda(model)
             if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2):
-                preds, _, _ = model.forward(X_test)
+                preds, _, _, _ = model.forward(X_test)
             else:
                 preds = model.forward(X_test)
 
@@ -128,6 +130,7 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
 
         if total > 0:
             acc = correct / total 
+        expert_counts = np.array(expert_counts)
         wandb.log({
             f"epoch" : i, 
             f"acc" : acc, 
@@ -135,7 +138,8 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
             "test_loss" : sum(test_losses) / len(test_losses), 
             "optim_step" : optim_step, 
             "aux_loss" :  sum(aux_losses) / len(aux_losses),
-            "throughput/cv" : sum(cvs) / len(cvs)})
+            "throughput/cv" : sum(cvs) / len(cvs),
+            "expert_counts_ht" : wandb.Histogram(expert_counts)})
 
 
 
