@@ -77,9 +77,13 @@ To test if the model learns, avoids router collapse, and spreads auxiliary loss 
 - Create a dataset from gaussian mixture models with 2 means, setting MOE K = 1. The network should be able to learn and each expert should ideally pick one cluster to learn from when load balanced
 - H_grad does not get gradients without the aux_loss term since it proceeds through the topk gate. 
 ![h_grad_aux_loss](h_grad_aux_loss.png)
-- Effect of different aux_penalties on throughput is shown below.
+- Effect of different aux_penalties on throughput is shown below. CV measures ratio of standard deviation to mean of expert load. Lower CV indicates more balanced expert utilization.
 ![aux_penalty_throughput](aux_penalty_throughput.png)
-- Can we show that without aux loss, MOE converges into 1 expert dominating the routing?
+- To test if network learns routing, we visualize the expert distribution at different training steps.
+  - Without aux loss routing is always random
+  ![expert_distribution_0](expert_distribution_0.png)
+  - With aux loss, network learns some routing. 
+  ![expert_distribution_1000](expert_distribution_1000.png)
 
 ### Phase 4 : Benchmarking
 - Measure throughput in terms of tokens per second for higher batch sizes. 
