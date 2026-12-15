@@ -281,48 +281,55 @@ def test_moe_decode():
     first token memory usage.
     """
 
-    S = 1
+    S = 10
+    D_in = 2
+    D_out = 2
+    H = 5000
+    num_epochs = 25
+
+    N = 2
+    K = 1
     
-    D_in = 500
-    D_out = 500
-    H = 1000
 
-    N = 1000
-    K = 100
+    model1 = ShazeerMOE(D_in=D_in, D_out=D_out, N=N, K=K, H=H)
+    model2 = ShazeerMOEV2(D_in=D_in, D_out=D_out, N=N, K=K, H=H)
+    model1 = to_cuda(model1)
+    model2 = to_cuda(model2)
 
-    model = ShazeerMOE(D_in=D_in, D_out=D_out, N=N, K=K, H=H, noise_penalty=0.01)
-    model = to_cuda(model)
-
-    _ = model(to_cuda(torch.randn(S, D_in)))
-    for B in [1, 5, 25]:
+    _ = model1(to_cuda(torch.randn(S, D_in)))
+    _ = model2(to_cuda(torch.randn(S, D_in)))
+    for B in [100, 1000, 5000]:
         M = B * S
         config = {
-            "B" : B,
-            "H" : H,
-            "N" : N,
-            "K" : K
-        }
-        model_name = f"{model.__class__.__name__}_{B}"
-        wandb.init(project="moe_decode", name=model_name, config=config, reinit=True)
-        input_batch = to_cuda(torch.randn((M, D_in)))
+                "B" : B,
+                "H" : H,
+                "N" : N,
+                "K" : K,
+                "num_epochs" : num_epochs
+            }
+        for model in [model1, model2]:
+            model_name = f"{model.__class__.__name__}_{B}"
+            wandb.init(project="moe_decode", name=model_name, config=config, reinit=True)
+            input_batch = to_cuda(torch.randn((M, D_in)))
 
-        start_time = torch.cuda.Event(enable_timing=True)
-        end_time = torch.cuda.Event(enable_timing=True)
+            start_time = torch.cuda.Event(enable_timing=True)
+            end_time = torch.cuda.Event(enable_timing=True)
 
-        start_time.record()
-        _ = model.forward(input_batch)
-        end_time.record()
+            start_time.record()
+            _ = model.forward(input_batch)
+            end_time.record()
 
-        torch.cuda.synchronize()
-        latency = start_time.elapsed_time(end_time)
-        throughput = B * S / (latency / 1000.0)
-        wandb.log({
-            "throughput" : throughput,
-            "latency" : latency
-        })
+            torch.cuda.synchronize()
+            latency = start_time.elapsed_time(end_time)
+            throughput = M / (latency / 1000.0)
+            wandb.log({
+                "throughput" : throughput,
+                "latency" : latency
+            })
 
 
 if __name__ == "__main__":
     # test_non_zero_gradient()
     # test_synthetic_overfitting()
-    test_gmm_fit()
+    # test_gmm_fit()
+    test_moe_decode()
