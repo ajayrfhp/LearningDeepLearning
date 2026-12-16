@@ -152,7 +152,6 @@ class ShazeerMOEV2(nn.Module):
         
         self.experts_down = nn.Parameter(torch.randn((N, D_in, H))/ math.sqrt(D_in), requires_grad=True)
         self.experts_up = nn.Parameter(torch.randn((N, H, D_out))/ math.sqrt(H), requires_grad=True)
-        self.ln = nn.LayerNorm(H)
 
 
         self.noisy_gating = NoisyTopKGating(D_in, N, K, noise_penalty)

@@ -287,7 +287,7 @@ def test_moe_decode():
     D_out = 2
     H = 5000
     num_epochs = 25
-    num_repeats = 50
+    num_repeats = 200
 
     N = 2
     K = 1
@@ -315,7 +315,7 @@ def test_moe_decode():
             model_name = f"{model.__class__.__name__}_{B}"
             model_summary = summary(model, input_size=(M, D_in))
             trainable_params = model_summary.trainable_params
-            wandb.init(project="moe_decode", name=model_name, config=config, reinit=True)
+            wandb.init(project="moe_decode_v2", name=model_name, config=config, reinit=True)
             input_batch = to_cuda(torch.randn((M, D_in)))
             for _ in range(num_repeats):
                 _ = model(to_cuda(torch.randn(50, D_in))) # warmup
