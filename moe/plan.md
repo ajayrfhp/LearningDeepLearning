@@ -91,5 +91,8 @@ To test if the model learns, avoids router collapse, and spreads auxiliary loss 
   - Compare the performance between a for loop inference and a batched inference. This tests that benchmarking logic is working as expected. 
   - Throughput of a million parameter model to process 10000 inputs in for loop and 1 single batch is compared below. 
   ![batch_processor_throughput.png](batch_processor_throughput.png)
-- Evaluate optimized MOE against baseline for throughput and memory efficiency. MOEV2 provides orders of magnitude better throughput than MOE, 1.8M tokens per sec vs 40k tokens per sec. [Throughput chart](https://forge.coreweave.com/wandb/ajayrfhp1710-microsoft/moe_decode/workspace?nw=nwuserajayrfhp1710&panelDisplayName=throughput&panelSectionName=Charts)
+- Evaluate optimized MOE against baseline for throughput and memory efficiency. Evaluate someone else's MOE that is comparable https://github.com/jSwords91/mixture-of-experts. MOEV2 provides orders of magnitude better throughput than MOE and reference MOE, 1.8M tokens per sec vs 40k tokens per sec. [Throughput chart](https://forge.coreweave.com/wandb/ajayrfhp1710-microsoft/moe_decode/workspace?nw=nwuserajayrfhp1710&panelDisplayName=throughput&panelSectionName=Charts)
   ![throughput_decode.png](throughput_decode.png)
+
+### Phase 5 : Benchmarking ++
+- Implement MOE without for loop and benchmark

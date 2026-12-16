@@ -4,6 +4,7 @@ import numpy as np
 sys.path.append(os.path.dirname(__file__) + "/../src")
 
 from shazeer_moe import NoisyTopKGating, ShazeerMOE, ShazeerMOEV2
+from reference_moe import ReferenceMoE
 from simple_dnn import SimpleDNN
 import gmm_dataset
 import simple_dataset
@@ -294,8 +295,10 @@ def test_moe_decode():
 
     model1 = ShazeerMOE(D_in=D_in, D_out=D_out, N=N, K=K, H=H)
     model2 = ShazeerMOEV2(D_in=D_in, D_out=D_out, N=N, K=K, H=H)
+    model3 = ReferenceMoE(D_in=D_in, D_out=D_out, N=N, K=K, H=H)
     model1 = to_cuda(model1)
     model2 = to_cuda(model2)
+    model3 = to_cuda(model3)
 
     for B in [100, 1000, 5000]:
         M = B * S
@@ -306,7 +309,7 @@ def test_moe_decode():
                 "K" : K,
                 "num_epochs" : num_epochs
             }
-        for model in [model1, model2]:
+        for model in [model1, model2, model3]:
             total_latency = 0
             total_throughput = 0
             model_name = f"{model.__class__.__name__}_{B}"
