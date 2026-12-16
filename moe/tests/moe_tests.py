@@ -274,11 +274,11 @@ def test_gmm_fit():
         print(f"Model summary {model.__class__.__name__} {summary(model, input_size=(1, 2))}")
         wandb.watch(model, log="all", log_freq=100)
         fit_batch(model, train_dataloader, test_dataloader, criterion, D_out=N, num_epochs=num_epochs, a=a, learning_rate=learning_rate)
+        wandb.finish()
 
 def test_moe_decode():
     """
-    During decode phase bottleneck should be memory as batch size grows. Testing for sequence length 1, 
-    first token memory usage.
+    With constant sequence length, scaling batch size and visualizing throughput as a function of batch size
     """
 
     S = 10
@@ -326,6 +326,7 @@ def test_moe_decode():
                 "throughput" : throughput,
                 "latency" : latency
             })
+            wandb.finish()
 
 
 if __name__ == "__main__":
