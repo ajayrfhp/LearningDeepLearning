@@ -286,6 +286,7 @@ def test_moe_decode():
     D_out = 2
     H = 5000
     num_epochs = 25
+    num_repeats = 5
 
     N = 2
     K = 1
@@ -296,8 +297,6 @@ def test_moe_decode():
     model1 = to_cuda(model1)
     model2 = to_cuda(model2)
 
-    _ = model1(to_cuda(torch.randn(S, D_in)))
-    _ = model2(to_cuda(torch.randn(S, D_in)))
     for B in [100, 1000, 5000]:
         M = B * S
         config = {
@@ -308,23 +307,32 @@ def test_moe_decode():
                 "num_epochs" : num_epochs
             }
         for model in [model1, model2]:
+            total_latency = 0
+            total_throughput = 0
             model_name = f"{model.__class__.__name__}_{B}"
             wandb.init(project="moe_decode", name=model_name, config=config, reinit=True)
             input_batch = to_cuda(torch.randn((M, D_in)))
+            for _ in range(num_repeats):
+                _ = model(to_cuda(torch.randn(50, D_in))) # warmup
+                start_time = torch.cuda.Event(enable_timing=True)
+                end_time = torch.cuda.Event(enable_timing=True)
 
-            start_time = torch.cuda.Event(enable_timing=True)
-            end_time = torch.cuda.Event(enable_timing=True)
+                start_time.record()
+                _ = model.forward(input_batch)
+                end_time.record()
 
-            start_time.record()
-            _ = model.forward(input_batch)
-            end_time.record()
+                torch.cuda.synchronize()
+                latency = start_time.elapsed_time(end_time)
+                throughput = M / (latency / 1000.0)
 
-            torch.cuda.synchronize()
-            latency = start_time.elapsed_time(end_time)
-            throughput = M / (latency / 1000.0)
+                total_latency += latency
+                total_throughput += throughput
+
+            total_latency /= num_repeats
+            total_throughput /= num_repeats
             wandb.log({
-                "throughput" : throughput,
-                "latency" : latency
+                "throughput" : total_throughput,
+                "latency" : total_latency
             })
             wandb.finish()
 
