@@ -141,14 +141,13 @@ class ShazeerMOE(nn.Module):
         return Y, aux_loss, cv, expert_counts
 
 class ShazeerMOEV2(nn.Module):
-    def __init__(self, D_in, D_out, N, K, H, noise_penalty=1, aux_on=True):
+    def __init__(self, D_in, D_out, N, K, H, noise_penalty=1):
         super(ShazeerMOEV2, self).__init__()
         self.D_in = D_in
         self.D_out = D_out
         self.N = N 
         self.K = K
         self.H = H
-        self.aux_on = aux_on
         
         self.experts_down = nn.Parameter(torch.randn((N, D_in, H))/ math.sqrt(D_in), requires_grad=True)
         self.experts_up = nn.Parameter(torch.randn((N, H, D_out))/ math.sqrt(H), requires_grad=True)
@@ -189,6 +188,139 @@ class ShazeerMOEV2(nn.Module):
             expert_i_selected_tokens = inputs_per_expert[i]
             flat_G_per_expert_i = flat_G_per_expert[i]
             expert_i_selected_tokens_expanded = expert_i_selected_tokens.unsqueeze(-1).expand(-1, D_out)
+            assert expert_i_selected_tokens.shape == (O, )
+            assert expert_i_selected_tokens_expanded.shape == (O, D_out)
+
+            X_i = X[expert_i_selected_tokens]
+            assert X_i.shape == (O, D_in)
+            assert flat_G_per_expert_i.shape == (O, )
+
+            YH = nn.GELU()(X_i @ expert_i_down) @ expert_i_up * flat_G_per_expert_i.unsqueeze(-1)
+
+            assert YH.shape == (O, D_out)
+
+            predictions.scatter_add_(dim=0, index=expert_i_selected_tokens_expanded, src=YH)
+
+        assert predictions.shape == (M, D_out)
+
+        return predictions, aux_loss, 0, [0] * N
+            
+class ShazeerMOEV2(nn.Module):
+    def __init__(self, D_in, D_out, N, K, H, noise_penalty=1):
+        super(ShazeerMOEV2, self).__init__()
+        self.D_in = D_in
+        self.D_out = D_out
+        self.N = N 
+        self.K = K
+        self.H = H
+        
+        self.experts_down = nn.Parameter(torch.randn((N, D_in, H))/ math.sqrt(D_in), requires_grad=True)
+        self.experts_up = nn.Parameter(torch.randn((N, H, D_out))/ math.sqrt(H), requires_grad=True)
+
+
+        self.noisy_gating = NoisyTopKGating(D_in, N, K, noise_penalty)
+
+    def forward(self, X):
+        M, D_in = X.shape
+        K, N, D_out, H = self.K, self.N, self.D_out, self.H
+        O = M * K // (N)
+        G, aux_loss, KI = self.noisy_gating(X)
+        
+        assert G.shape == (M, K)
+
+        assert KI.shape == (M, K)
+        flat_KI = KI.reshape(-1)
+        flat_G = G.reshape(-1)
+        assert flat_KI.shape == (M*K, ) # KI contains tokens an expert needs to process, is flattened.
+        expert_mapping = to_cuda(torch.repeat_interleave(torch.arange(M), K))
+        assert expert_mapping.shape == (M*K, ), f"shape of expert_mapping is instead {expert_mapping.shape}"
+
+        sorted_KI_index = flat_KI.argsort()
+
+
+        flat_inputs_per_expert = expert_mapping[sorted_KI_index]
+        flat_G_per_expert = flat_G[sorted_KI_index]
+
+        inputs_per_expert = flat_inputs_per_expert.reshape(N, -1)
+        flat_G_per_expert = flat_G_per_expert.reshape(N,-1)
+
+        predictions = to_cuda(torch.zeros((M, D_out)))
+        for i in range(N):
+            expert_i_down = self.experts_down[i]
+            expert_i_up = self.experts_up[i]
+            assert expert_i_down.shape == (D_in, H), f"expert_i_down shape is not {D_in} * {H} instead {expert_i_down.shape}"
+
+            expert_i_selected_tokens = inputs_per_expert[i]
+            flat_G_per_expert_i = flat_G_per_expert[i]
+            expert_i_selected_tokens_expanded = expert_i_selected_tokens.unsqueeze(-1).expand(-1, D_out)
+            assert expert_i_selected_tokens.shape == (O, )
+            assert expert_i_selected_tokens_expanded.shape == (O, D_out)
+
+            X_i = X[expert_i_selected_tokens]
+            assert X_i.shape == (O, D_in)
+            assert flat_G_per_expert_i.shape == (O, )
+
+            YH = nn.GELU()(X_i @ expert_i_down) @ expert_i_up * flat_G_per_expert_i.unsqueeze(-1)
+
+            assert YH.shape == (O, D_out)
+
+            predictions.scatter_add_(dim=0, index=expert_i_selected_tokens_expanded, src=YH)
+
+        assert predictions.shape == (M, D_out)
+
+        return predictions, aux_loss, 0, [0] * N
+
+class ShazeerMOEV3(nn.Module):
+    def __init__(self, D_in, D_out, N, K, H, noise_penalty=1, capacity_factor=1.0):
+        super(ShazeerMOEV3, self).__init__()
+        self.D_in = D_in
+        self.D_out = D_out
+        self.N = N 
+        self.K = K
+        self.H = H
+        self.capacity_factor = capacity_factor
+        
+        self.experts_down = nn.Parameter(torch.randn((N, D_in, H))/ math.sqrt(D_in), requires_grad=True)
+        self.experts_up = nn.Parameter(torch.randn((N, H, D_out))/ math.sqrt(H), requires_grad=True)
+
+
+        self.noisy_gating = NoisyTopKGating(D_in, N, K, noise_penalty)
+
+    def forward(self, X):
+        M, D_in = X.shape
+        K, N, D_out, H = self.K, self.N, self.D_out, self.H
+        O = int((self.capacity_factor * M * K) // (N))
+        G, aux_loss, KI = self.noisy_gating(X)
+        
+        assert G.shape == (M, K)
+
+        assert KI.shape == (M, K)
+        flat_KI = KI.reshape(-1)
+        flat_G = G.reshape(-1)
+        assert flat_KI.shape == (M*K, )
+        expert_mapping = to_cuda(torch.repeat_interleave(torch.arange(M), K))
+        assert expert_mapping.shape == (M*K, ), f"shape of expert_mapping is instead {expert_mapping.shape}"
+
+        sorted_KI_index = flat_KI.argsort()
+
+
+        flat_inputs_per_expert = expert_mapping[sorted_KI_index]
+        flat_G_per_expert = flat_G[sorted_KI_index]
+
+        inputs_per_expert = flat_inputs_per_expert.reshape(N, -1)
+        flat_G_per_expert = flat_G_per_expert.reshape(N,-1)
+
+        predictions = to_cuda(torch.zeros((M, D_out)))
+        for i in range(N):
+            expert_i_down = self.experts_down[i]
+            expert_i_up = self.experts_up[i]
+            assert expert_i_down.shape == (D_in, H), f"expert_i_down shape is not {D_in} * {H} instead {expert_i_down.shape}"
+
+            expert_i_selected_tokens = nn.functional.pad(inputs_per_expert[i], (0, O - inputs_per_expert[i].shape[0]))
+            flat_G_per_expert_i = nn.functional.pad(flat_G_per_expert[i], (0, O - flat_G_per_expert[i].shape[0]))
+            expert_i_selected_tokens_expanded = expert_i_selected_tokens.unsqueeze(-1).expand(-1, D_out)
+
+
             assert expert_i_selected_tokens.shape == (O, )
             assert expert_i_selected_tokens_expanded.shape == (O, D_out)
 

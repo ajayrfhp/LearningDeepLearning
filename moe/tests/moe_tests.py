@@ -3,7 +3,7 @@ import sys, os
 import numpy as np
 sys.path.append(os.path.dirname(__file__) + "/../src")
 
-from shazeer_moe import NoisyTopKGating, ShazeerMOE, ShazeerMOEV2
+from shazeer_moe import NoisyTopKGating, ShazeerMOE, ShazeerMOEV2, ShazeerMOEV3
 from reference_moe import ReferenceMoE
 from simple_dnn import SimpleDNN
 import gmm_dataset
@@ -39,8 +39,8 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
             target_tensor = to_cuda(target_tensor)
 
             optim.zero_grad()
-            aux_loss, cv, expert_count = to_cuda(torch.tensor(0.0)), 0, torch.zeros(model.N)
-            if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2):
+            aux_loss, cv, expert_count = to_cuda(torch.tensor(0.0)), 0, [0] * D_out
+            if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2) or isinstance(model, ShazeerMOEV3):
                 pred, aux_loss, cv, expert_count = model.forward(X)
             else:
                 pred = model.forward(X)
@@ -59,7 +59,7 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
                 # print(f"weight last norm {weightlast.norm()} gradweightlast norm {weightlast.grad.norm()}")
             # print(f"loss {loss.item()}")
 
-            if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2):
+            if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2) or isinstance(model, ShazeerMOEV3):
                 expert_up_weight = model.experts_up
                 expert_down_weight = model.experts_down
                 # print(f"expert weight {expert_weight.norm()} gradexpert norm {expert_weight.grad.norm()}")
@@ -78,7 +78,7 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
             aux_losses.append(a * aux_loss.item())
             losses.append(loss.item())
             cvs.append(cv)
-            expert_counts.append(expert_count.detach().cpu().numpy())
+            expert_counts.append(expert_count)
 
         model.eval()
         correct = 0 
@@ -93,7 +93,7 @@ def fit_batch(model, train_dataloader, test_dataloader, criterion, D_out, num_ep
             X_test = to_cuda(X_test)
             Y_test = to_cuda(Y_test)
             model = to_cuda(model)
-            if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2):
+            if isinstance(model, ShazeerMOE) or isinstance(model, ShazeerMOEV2) or isinstance(model, ShazeerMOEV3):
                 preds, _, _, _ = model.forward(X_test)
             else:
                 preds = model.forward(X_test)
@@ -227,7 +227,12 @@ def test_synthetic_overfitting():
     model0 = SimpleDNN(D_in, H, D_out)
     model1 = ShazeerMOE(D_in=D_in, D_out=D_out, N=N, K=K, H=H)
     model2 = ShazeerMOEV2(D_in=D_in, D_out=D_out, N=N, K=K, H=H)
-    for moe, model_name in [(model0, "SimpleDNN"), (model1, 'shazeerv1'), (model2, 'shazeerv2')]:
+    model3 = ShazeerMOEV3(D_in=D_in, D_out=D_out, N=N, K=K, H=H, capacity_factor=1.25)
+    for moe, model_name in [
+        # (model0, "SimpleDNN"), 
+        # (model1, 'shazeerv1'), 
+        # (model2, 'shazeerv2'),
+        (model3, 'shazeerv3')]:
         moe = to_cuda(moe)
         _ = moe.forward(to_cuda(torch.ones(2, D_in)))
         wandb.init(project=f"simple_dataset", name=model_name, config=config, reinit=True)
@@ -345,6 +350,6 @@ def test_moe_decode():
 
 if __name__ == "__main__":
     # test_non_zero_gradient()
-    # test_synthetic_overfitting()
+    test_synthetic_overfitting()
     # test_gmm_fit()
-    test_moe_decode()
+    # test_moe_decode()
