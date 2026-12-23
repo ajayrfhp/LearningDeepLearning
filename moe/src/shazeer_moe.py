@@ -167,13 +167,13 @@ class ShazeerMOEV2(nn.Module):
         flat_KI = KI.reshape(-1)
         flat_G = G.reshape(-1)
         assert flat_KI.shape == (M*K, )
-        expert_mapping = to_cuda(torch.repeat_interleave(torch.arange(M), K))
-        assert expert_mapping.shape == (M*K, ), f"shape of expert_mapping is instead {expert_mapping.shape}"
+        token_mapping = to_cuda(torch.repeat_interleave(torch.arange(M), K))
+        assert token_mapping.shape == (M*K, ), f"shape of token_mapping is instead {token_mapping.shape}"
 
         sorted_KI_index = flat_KI.argsort()
 
 
-        flat_inputs_per_expert = expert_mapping[sorted_KI_index]
+        flat_inputs_per_expert = token_mapping[sorted_KI_index]
         flat_G_per_expert = flat_G[sorted_KI_index]
 
         inputs_per_expert = flat_inputs_per_expert.reshape(N, -1)
@@ -232,13 +232,13 @@ class ShazeerMOEV2(nn.Module):
         flat_KI = KI.reshape(-1)
         flat_G = G.reshape(-1)
         assert flat_KI.shape == (M*K, ) # KI contains tokens an expert needs to process, is flattened.
-        expert_mapping = to_cuda(torch.repeat_interleave(torch.arange(M), K))
-        assert expert_mapping.shape == (M*K, ), f"shape of expert_mapping is instead {expert_mapping.shape}"
+        token_mapping = to_cuda(torch.repeat_interleave(torch.arange(M), K))
+        assert token_mapping.shape == (M*K, ), f"shape of token_mapping is instead {token_mapping.shape}"
 
         sorted_KI_index = flat_KI.argsort()
 
 
-        flat_inputs_per_expert = expert_mapping[sorted_KI_index]
+        flat_inputs_per_expert = token_mapping[sorted_KI_index]
         flat_G_per_expert = flat_G[sorted_KI_index]
 
         inputs_per_expert = flat_inputs_per_expert.reshape(N, -1)
@@ -289,50 +289,68 @@ class ShazeerMOEV3(nn.Module):
     def forward(self, X):
         M, D_in = X.shape
         K, N, D_out, H = self.K, self.N, self.D_out, self.H
+
+        # stage 0 : Router output and capacity budget. 
+
         O = int((self.capacity_factor * M * K) // (N))
         G, aux_loss, KI = self.noisy_gating(X)
         
         assert G.shape == (M, K)
-
         assert KI.shape == (M, K)
+
+        # stage 1 : Flatten into (token, slot) pairs
+        
         flat_KI = KI.reshape(-1)
         flat_G = G.reshape(-1)
         assert flat_KI.shape == (M*K, )
-        expert_mapping = to_cuda(torch.repeat_interleave(torch.arange(M), K))
-        assert expert_mapping.shape == (M*K, ), f"shape of expert_mapping is instead {expert_mapping.shape}"
+        token_mapping = to_cuda(torch.repeat_interleave(torch.arange(M), K))
+        assert token_mapping.shape == (M*K, ), f"shape of token_mapping is instead {token_mapping.shape}"
 
+        # stage 2 : Group inputs by expert_id
         sorted_KI_index = flat_KI.argsort()
+        sorted_token_mapping = token_mapping[sorted_KI_index]
+        sorted_G_mapping = flat_G[sorted_KI_index]
+        
+        # stage 3 : Find expert boundaries.
 
+        counts = torch.bincount(flat_KI, minlength=N)
+        ends = torch.cumsum(counts, 0)
+        starts = ends - counts
 
-        flat_inputs_per_expert = expert_mapping[sorted_KI_index]
-        flat_G_per_expert = flat_G[sorted_KI_index]
-
-        inputs_per_expert = flat_inputs_per_expert.reshape(N, -1)
-        flat_G_per_expert = flat_G_per_expert.reshape(N,-1)
-
+        assert len(starts) == N and len(ends) == N, f"f{starts} and f{ends} are of incorrect length"
+ 
+        # expert[i] will begin with starts[i] and end with ends[i]
+        
+        # stage 4 : Get inputs per expert
         predictions = to_cuda(torch.zeros((M, D_out)))
         for i in range(N):
             expert_i_down = self.experts_down[i]
             expert_i_up = self.experts_up[i]
             assert expert_i_down.shape == (D_in, H), f"expert_i_down shape is not {D_in} * {H} instead {expert_i_down.shape}"
 
-            expert_i_selected_tokens = nn.functional.pad(inputs_per_expert[i], (0, O - inputs_per_expert[i].shape[0]))
-            flat_G_per_expert_i = nn.functional.pad(flat_G_per_expert[i], (0, O - flat_G_per_expert[i].shape[0]))
-            expert_i_selected_tokens_expanded = expert_i_selected_tokens.unsqueeze(-1).expand(-1, D_out)
+            inputs_per_expert = sorted_token_mapping[starts[i] : ends[i]]
+            flat_G_per_expert = sorted_G_mapping[starts[i] : ends[i]]
+            valid_shape = inputs_per_expert.shape[0]
+            mask = to_cuda(torch.ones(O))
+            if inputs_per_expert.shape[0] <= O:
+                inputs_per_expert = nn.functional.pad(inputs_per_expert, (0, O - valid_shape), 0)
+                flat_G_per_expert = nn.functional.pad(flat_G_per_expert, (0, O - valid_shape), 0)
+                mask[valid_shape:] = 0
 
+            inputs_per_expert = inputs_per_expert[:O]
+            flat_G_per_expert = flat_G_per_expert[:O]
 
-            assert expert_i_selected_tokens.shape == (O, )
-            assert expert_i_selected_tokens_expanded.shape == (O, D_out)
-
-            X_i = X[expert_i_selected_tokens]
+            X_i = X[inputs_per_expert]
             assert X_i.shape == (O, D_in)
-            assert flat_G_per_expert_i.shape == (O, )
+            assert flat_G_per_expert.shape == (O, )
 
-            YH = nn.GELU()(X_i @ expert_i_down) @ expert_i_up * flat_G_per_expert_i.unsqueeze(-1)
+            YH = nn.GELU()(X_i @ expert_i_down) @ expert_i_up * flat_G_per_expert.unsqueeze(-1)
+            valid = mask.bool()
 
             assert YH.shape == (O, D_out)
 
-            predictions.scatter_add_(dim=0, index=expert_i_selected_tokens_expanded, src=YH)
+            valid_index = inputs_per_expert[valid].unsqueeze(-1).expand(-1, D_out)
+            predictions.scatter_add_(dim=0, index=valid_index, src=YH[valid])
 
         assert predictions.shape == (M, D_out)
 
