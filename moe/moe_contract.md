@@ -1,0 +1,70 @@
+### MOEV2
+- Inputs
+    - Module params
+        - D_in, D_out, N, K, H
+        - M is total tokens, Batch_size * sequence_length
+    - Parameters
+        - experts_down (N, D_in, H), experts_up(N, H, D_out)
+    - Forward input
+        - X (M, D_in)
+    - Target output
+        - predictions (M, D_out)
+- Run inputs through the routing layer
+    - G, aux_loss, KI = self.noisy_gating(X)
+    - G (M, K) float
+    - KI (M, K) int64 expert IDs in [0, N-1]
+    - aux_loss is scalar
+- Get tokens per expert
+    - O is capacity per expert, int(M * K // N)
+    - expert_i_selected_tokens (O, )
+- Run compute for each expert and sum
+    - For i = 0 to N 
+        - Inputs
+            - XI (O, D_in) selected inputs per token, XI is X[O] ?
+            - GI (O, D_in) selected weights per token
+        - Compute
+            - YH = expert_up(expert_down(X)) * G_i
+            - YH (O, D_out) prediction per expert
+        - Accumulate
+            - scatter_add YH (O, D_out) to prediction per expert for all tokens (M, D_out)
+
+### MOEV3
+- Inputs
+    - Module params
+        - D_in, D_out, N, K, H, capacity_factor
+        - M is total tokens, Batch_size * sequence_length
+        - L is M * K, total slots.
+        - capacity factor
+    - Parameters
+        - experts_down (N, D_in, H), experts_up(N, H, D_out)
+    - Forward input
+        - X (M, D_in)
+    - Target output
+        - predictions (M, D_out)
+- Run inputs through the routing layer
+    - G, aux_loss, KI = self.noisy_gating(X)
+    - G (M, K) float
+    - KI (M, K) int64 expert IDs in [0, N-1]
+    - aux_loss is scalar
+- Find expert starting and end 
+    - Inputs KI (M, K) G (M, K) token_mapping (L, )
+    - Compute sorted_token_mapping (L, ) sorted_G_mapping (G, )
+    - Outputs starts (N, ) ends (N, )
+- Pack slots into fied expert capacity 
+    - Inputs
+        - G (M, K), KI (M, K), N, L, O
+    - Outputs
+        - expert_tokens (N, O) int64 tokenIds in [0, M-1]
+        - expert_gates (N, O)
+        - valid_mask (N, O)
+    - Compute
+
+    - O is capacity per expert int((capacity_factor * M * K // N))
+- Run compute for each expert and sum
+    - Inputs 
+        - XI (N, O, D_in) selected inputs per expert
+        - GI (N, O) selected weights
+    - Compute
+        - YH = expert_up(expert_dpwnm(XI)) * GI 
+    - Accumulate
+        - scatter_add valid YH into predictions (M, D_out) at expert_tokens
