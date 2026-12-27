@@ -70,4 +70,8 @@ def b():
     assert torch.equal(starts, torch.tensor([0, 2, 5])), \
         f"starts is instead f{starts}"
 
+    starts_expanded = starts[sorted_KI]
+    assert torch.equal(starts_expanded, torch.tensor([0, 0, 2, 2, 2, 5])),\
+        f"starts_expanded is instead {starts_expanded}"
+
 b()

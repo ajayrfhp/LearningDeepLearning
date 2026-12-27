@@ -245,21 +245,25 @@ class ShazeerMOEV3(nn.Module):
 
         # stage 2 : Group inputs by expert_id
         sorted_KI_index = flat_KI.argsort()
+        sorted_KI = flat_KI[sorted_KI_index]
         sorted_token_mapping = token_mapping[sorted_KI_index]
         sorted_G_mapping = flat_G[sorted_KI_index]
         
         # stage 3 : Find expert boundaries.
 
-        counts = torch.bincount(flat_KI, minlength=N)
-        ends = torch.cumsum(counts, 0)
-        starts = ends - counts
+        flat_slots = torch.arange(N * O)
+        counts = torch.bincount(sorted_KI, minlength=N)
+        starts = torch.cumsum(counts, 0) - counts
+        starts_expanded = starts[sorted_KI]
 
-        assert len(starts) == N and len(ends) == N, f"f{starts} and f{ends} are of incorrect length"
- 
-        # expert[i] will begin with starts[i] and end with ends[i]
+        assert len(starts) == N, f"f{starts}are of incorrect length"
+        assert len(starts_expanded) == L, f"starts expanded is not of length f{O*N}"
         
         # stage 4 : pack slots into fixed expert capacity
-        flat_slots = to_cuda(torch.arange(L)) - starts
+        flat_slots = to_cuda(torch.arange(L))
+        local_rank = flat_slots - starts_expanded
+        keep = local_rank < O 
+        slot_id = sorted_token_mapping[keep] * O + local_rank[keep]
 
 
         predictions = to_cuda(torch.zeros((M, D_out)))
