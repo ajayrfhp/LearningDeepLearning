@@ -271,7 +271,10 @@ class ShazeerMOEV3(nn.Module):
         packed_masks = to_cuda(torch.zeros(N*O, dtype=torch.bool)).scatter_(0, slot_id, packed_masks[keep]).view(N, O)
 
         expert_inputs = X[packed_tokens] * packed_masks.unsqueeze(-1).to(X.dtype)
-        
+        assert expert_inputs.shape == (N, O, D_in)
+        assert packed_Gs.shape == (N, O)
+
+        YH = torch.matmul(expert_inputs, )
                 
         predictions = to_cuda(torch.zeros((M, D_out)))
         
