@@ -265,8 +265,16 @@ class ShazeerMOEV3(nn.Module):
         keep = local_rank < O 
         slot_id = sorted_token_mapping[keep] * O + local_rank[keep]
 
+        # slot_id is of length keep, scatter those indices into the L length array thus ending the packing stage
+        packed_tokens = to_cuda(torch.zeros(N * O, )).scatter_(0, slot_id, sorted_token_mapping[keep]).view(N, O)
+        packed_Gs = to_cuda(torch.zeros(N*O, )).scatter_(0, slot_id, sorted_G_mapping[keep]).view(N, O)
+        packed_masks = to_cuda(torch.zeros(N*O, dtype=torch.bool)).scatter_(0, slot_id, packed_masks[keep]).view(N, O)
 
+        expert_inputs = X[packed_tokens] * packed_masks.unsqueeze(-1).to(X.dtype)
+        
+                
         predictions = to_cuda(torch.zeros((M, D_out)))
+        
 
         return predictions, aux_loss, 0, [0] * N
             

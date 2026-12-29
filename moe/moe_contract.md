@@ -30,41 +30,43 @@
 
 ### MOEV3
 - Inputs
-    - Module params
-        - D_in, D_out, N, K, H, capacity_factor
-        - M is total tokens, Batch_size * sequence_length
-        - L is M * K, total slots.
-        - capacity factor
-    - Parameters
-        - experts_down (N, D_in, H), experts_up(N, H, D_out)
-    - Forward input
-        - X (M, D_in)
-    - Target output
-        - predictions (M, D_out)
+  - Module params
+    - `D_in`, `D_out`, `N`, `K`, `H`, `capacity_factor`
+    - `M` is total tokens (`batch_size * sequence_length`)
+    - `L` is `M * K` (total routed slots)
+    - `O` is capacity per expert (`int((capacity_factor * M * K) // N)`)
+  - Parameters
+    - `experts_down` `(N, D_in, H)`, `experts_up` `(N, H, D_out)`
+  - Forward input
+    - `X` `(M, D_in)`
+  - Target output
+    - `predictions` `(M, D_out)`
 - Run inputs through the routing layer
-    - G, aux_loss, KI = self.noisy_gating(X)
-    - G (M, K) float
-    - KI (M, K) int64 expert IDs in [0, N-1]
-    - aux_loss is scalar
-- Find expert starting and end 
-    - Inputs KI (M, K) G (M, K) token_mapping (L, )
-    - Compute sorted_token_mapping (L, ) sorted_G_mapping (G, )
-    - Outputs starts (N, ) ends (N, )
-- Pack slots into fied expert capacity 
-    - Inputs
-        - G (M, K), KI (M, K), N, L, O
-    - Outputs
-        - expert_tokens (N, O) int64 tokenIds in [0, M-1]
-        - expert_gates (N, O)
-        - valid_mask (N, O)
-    - Compute
-
-    - O is capacity per expert int((capacity_factor * M * K // N))
+  - `G, aux_loss, KI = self.noisy_gating(X)`
+  - `G` `(M, K)` float
+  - `KI` `(M, K)` int64 expert IDs in `[0, N-1]`
+  - `aux_loss` scalar float
+- Find expert starting and end boundaries
+  - Inputs: `KI` `(M, K)`, `G` `(M, K)`, `token_mapping` `(L,)`
+  - Compute: `sorted_idx = flat_KI.argsort()`, `sorted_KI = flat_KI[sorted_idx]`, `sorted_token_mapping = token_mapping[sorted_idx]`, `sorted_G_mapping = flat_G[sorted_idx]`, `counts = bincount(flat_KI, minlength=N)`, `ends = cumsum(counts, 0)`, `starts = ends - counts`
+  - Outputs: `starts` `(N,)`, `ends` `(N,)`
+- Pack slots into fixed expert capacity
+  - Inputs
+    - `G` `(M, K)`, `KI` `(M, K)`, `sorted_token_mapping` `(L,)`, `sorted_G_mapping` `(L,)`, `starts` `(N,)`, `N`, `L`, `O`
+  - Outputs
+    - `expert_tokens` `(N, O)` int64 token IDs in `[0, M-1]`
+    - `expert_gates` `(N, O)` float
+    - `valid_mask` `(N, O)` bool
+  - Compute
+    - `local_rank = arange(L) - starts[sorted_KI]`
+    - `keep = local_rank < O`
+    - `slot_id = sorted_KI[keep] * O + local_rank[keep]`
+    - Scatter `sorted_token_mapping[keep]` (`int64`, init `0`), `sorted_G_mapping[keep]` (`float`, init `0.0`), and `True` (`bool`, init `False`) into `(N * O,)` buffers, then `.view(N, O)`
 - Run compute for each expert and sum
-    - Inputs 
-        - XI (N, O, D_in) selected inputs per expert
-        - GI (N, O) selected weights
-    - Compute
-        - YH = expert_up(expert_dpwnm(XI)) * GI 
-    - Accumulate
-        - scatter_add valid YH into predictions (M, D_out) at expert_tokens
+  - Inputs
+    - `XI` `(N, O, D_in)` selected inputs per expert (`X[expert_tokens] * valid_mask.unsqueeze(-1).to(X.dtype)`)
+    - `GI` `(N, O)` selected weights (`expert_gates * valid_mask`)
+  - Compute
+    - `YH = bmm(act(bmm(XI, experts_down)), experts_up) * GI.unsqueeze(-1)`
+  - Accumulate
+    - `index_add_` / `scatter_add_` valid `YH` (where `valid_mask` is `True`) into `predictions` `(M, D_out)` at `expert_tokens`
