@@ -229,7 +229,7 @@ class ShazeerMOEV3(nn.Module):
         # stage 0 : Router output and capacity budget. 
 
         O = int((self.capacity_factor * M * K) // (N))
-        L = N * O
+        L = M * K
         G, aux_loss, KI = self.noisy_gating(X)
         
         assert G.shape == (M, K)
@@ -263,20 +263,33 @@ class ShazeerMOEV3(nn.Module):
         flat_slots = to_cuda(torch.arange(L))
         local_rank = flat_slots - starts_expanded
         keep = local_rank < O 
-        slot_id = sorted_token_mapping[keep] * O + local_rank[keep]
+        ones = to_cuda(torch.ones(int(keep.sum()), dtype=torch.bool))
+        slot_id = sorted_KI[keep] * O + local_rank[keep]
 
         # slot_id is of length keep, scatter those indices into the L length array thus ending the packing stage
-        packed_tokens = to_cuda(torch.zeros(N * O, )).scatter_(0, slot_id, sorted_token_mapping[keep]).view(N, O)
-        packed_Gs = to_cuda(torch.zeros(N*O, )).scatter_(0, slot_id, sorted_G_mapping[keep]).view(N, O)
-        packed_masks = to_cuda(torch.zeros(N*O, dtype=torch.bool)).scatter_(0, slot_id, packed_masks[keep]).view(N, O)
+        expert_tokens = to_cuda(torch.zeros(N * O, )).scatter_(0, slot_id, sorted_token_mapping[keep]).view(N, O)
+        expert_gates = to_cuda(torch.zeros(N*O, )).scatter_(0, slot_id, sorted_G_mapping[keep]).view(N, O)
+        valid_masks = to_cuda(torch.zeros(N*O, dtype=torch.bool)).scatter_(0, slot_id, ones).view(N, O)
 
-        expert_inputs = X[packed_tokens] * packed_masks.unsqueeze(-1).to(X.dtype)
+        expert_inputs = X[expert_tokens] * valid_masks.unsqueeze(-1).to(X.dtype)
         assert expert_inputs.shape == (N, O, D_in)
-        assert packed_Gs.shape == (N, O)
+        assert expert_gates.shape == (N, O)
 
-        YH = torch.matmul(expert_inputs, )
+        # (N, O, D_IN) @ (N, D_IN, H) = (N, O, H)
+        # (N, O, H) @ (N, H, D_OUT) = (N, O, D_OUT)
+        YH = ((expert_inputs @ self.experts_down) @ self.experts_up)  * expert_gates.unsqueeze(-1)
+        assert YH.shape == (N, O, D_out)
                 
         predictions = to_cuda(torch.zeros((M, D_out)))
+        flat_valid = valid_masks.reshape(-1)
+        assert flat_valid.shape == (N*O, ), f'flat_valid shape is instead {flat_valid.shape}'
+        
+        valid_tokens = expert_tokens.reshape(-1)[flat_valid]
+        valid_YH = YH.reshape(-1, D_out)[flat_valid]
+
+        assert valid_tokens.shape == (int(keep.sum()), ), f"valid_tokens shape is not {int(keep.sum())}"
+        predictions.index_add_(0, valid_tokens, valid_YH)
+        
         
 
         return predictions, aux_loss, 0, [0] * N
